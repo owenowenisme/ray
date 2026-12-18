@@ -7,7 +7,7 @@ However, scaling to workloads larger than memory exposed a new limitation: V2 re
 
 To solve this, we’ve replaced Ray Data’s default shuffle backend with a disk-based implementation. Map tasks now write intermediate data directly to local disk and reducers fetch it over Arrow Flight, an RPC framework built on Apache Arrow for transferring Arrow data without extra serialization. We’ve ported our shuffle-based operators to use the disk-based backend, simplified the physical execution plan, and added optimizer rules to shrink the volume of data moved in the first place.
 
-In our benchmarks, these upgrades make Ray Data over 2.5× faster than Ray 2.58 across all 22 TPC-H SF1000 queries (up to nearly 7× on Q17), with over 2.3× speedups on `sort`, 2× on joins, around 1.7× on aggregations, and nearly 1.5× on `random_shuffle` on the same hardware.
+In our benchmarks, these upgrades make Ray Data over 2.5× faster than Ray 2.58 across all 22 TPC-H SF1000 queries (up to nearly 7× on Q17), with over 2.3× speedups on `sort`, 2× on joins, around 1.7× on high-cardinality aggregations, and nearly 1.5× on `random_shuffle` on the same hardware.
 
 Disk-based shuffle is on by default in Ray 2.62.
 
@@ -37,7 +37,7 @@ The rest of this post covers the changes that build on that move: sort and rando
 
 In previous versions of Ray Data, sort and `random_shuffle` ran on the object store. Sort couldn't start partitioning until a sampling stage had finished, and both operations waited for the entire dataset to materialize in the object store before map tasks could begin.
 
-When dataset size exceeded object store memory, performance degraded even further than other shuffle operations because an extra sampling stage introduced another phase that spilled intermediate data to disk.
+When the dataset exceeded object-store memory, every shuffle operation spilled, but sort suffered twice: once during the sampling stage and again during the shuffle itself.
 
 To deal with these problems, sort and `random_shuffle` now use disk shuffle. Because intermediate data sits in files, reducers can fetch specific ranges from an intermediate file, which makes the following strategies possible.
 
@@ -130,20 +130,20 @@ On the high-cardinality `aggregate_groups` workload, disk shuffle was 1.74× fas
 
 The table below summarizes runtimes and speedups across the main workloads covered in our benchmarks.
 
-| Workload (SF1000) | Ray 2.58 (object store) | Ray 2.62 (disk shuffle) | Speedup vs. Ray 2.58 |
+| Workload | Ray 2.58 (object store) | Ray 2.62 (disk shuffle) | Speedup vs. Ray 2.58 |
 | :---- | :---- | :---- | :---- |
-| TPC-H (22 queries total) | 3,190 s | 1,204 s | 2.65× |
-| TPC-H (22 queries geometric mean) | 94.5 s | 48.6 s | 1.94× |
-| Joins (4 join types) | 593–631 s | 306.0–308.1 s | ≈2× |
-| Aggregations | 158 s | 90.6 s | 1.74× |
-| Sort (1 TB) | 1,110.5 s | 479.0 s | 2.32× |
-| Random shuffle (1 TB) | 541.1 s | 369.2 s | 1.47× |
+| TPC-H SF1000 (22 queries total) | 3,190 s | 1,204 s | 2.65× |
+| TPC-H SF1000 (22 queries geometric mean) | 94.5 s | 48.6 s | 1.94× |
+| Joins on TPC-H SF1000 (4 join types) | 593–631 s | 306.0–308.1 s | ≈2× |
+| Aggregations on TPC-H SF1000 (high cardinality) | 158 s | 90.6 s | 1.74× |
+| Sort (1 TB generated data) | 1,110.5 s | 479.0 s | 2.32× |
+| Random shuffle (1 TB generated data) | 541.1 s | 369.2 s | 1.47× |
 
 ## What's next
 
 Shuffle is not the bottleneck in Ray Data anymore, which frees us up to tackle the next set of limitations around query planning, scheduling, and data skew. On the planning side, we’re continuing to extend the logical optimizer so it can eliminate redundant data movement and take over the manual tuning users still rely on today. At the execution layer, we plan to move shuffle onto the actor-only backend, allowing map and reduce stages to use the same resource accounting and scheduling model as the rest of a Ray Data pipeline.
 
-Together, these changes move Ray Data closer to our goal of making large-scale, multi-terabyte pipelines fast and reliable out of the box, without requiring users to become distributed systems experts.
+Upgrade to Ray 2.62 to try disk-based shuffle, and see the [docs](https://docs.ray.io/en/releases-2.62.0/data/internals.html#disk-based-shuffle) for how it works. We'd love to hear how it performs on your workloads.
 
 [image1]: ./ray-data-disk-shuffle.png
 [image2]: ./sort_before_after.png
